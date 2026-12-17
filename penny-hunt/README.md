@@ -52,7 +52,7 @@ Their reports are frozen at the last good feed, and the board and the Telegram h
 
 ## Telegram updates
 
-`telegram_digest.py` turns a board page into messages you can read right in Telegram:
+`telegram_digest.py` turns a board page into messages you can read right in Telegram (and `clear_telegram.py --yes` deletes old messages, though Telegram only lets a bot delete ones from the last 48 hours; `telegram_digest.py --setup-topics` remakes the tabs, which clears everything in them):
 - **A header** with an optional summary. It's the only message that buzzes your phone.
 - **Photo cards in two clearly labeled kinds:**
   - 🪙 **Penny chance**: the item rang up $0.01 at other stores, and at yours it's in clearance with no stock showing online. It might be a penny, and you find out by scanning it.
