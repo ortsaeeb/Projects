@@ -41,6 +41,8 @@ MIN_DEAL_PCT = 0.4      # a markdown this deep or deeper counts as a deal
 MIN_MARKDOWN_PCT = 0.2  # smaller "clearance" cuts aren't worth listing
 NEARBY_MILES = 15       # leads at a store this close rank higher
 WATCH_LIST_MAX = 20  # penny-chance lines per area in the pinned list
+DEAL_LIST_MAX = 25   # clearance-deal lines per area in the pinned list
+DROP_MIN_RETAIL = 10  # cards for went-unavailable items start at this retail price
 
 
 def esc(s):
@@ -61,8 +63,8 @@ def load_board(path):
 
 def stale_line(board):
     """Header note for a board built from older reports because PennyCentral didn't answer."""
-    return (f"⏸ No new penny reports since {esc(board['reportsAsOf'])}: PennyCentral is blocking "
-            f"automated checks. Still re-checking the known items at your store.")
+    return (f"⏸ No new PennyCentral reports since {esc(board['reportsAsOf'])} (they block automated checks). "
+            f"Your store's own clearance list is still checked fresh every day.")
 
 
 def age_days(board, item):
@@ -97,20 +99,29 @@ def find_leads(board):
                            key=lambda s: s["mi"])
         inactive = sorted(((stores[sid], v[1]) for sid, v in per.items()
                            if v[0] == "i" and v[1] > 0 and sid in stores), key=lambda x: x[0]["mi"])
+        # Went unavailable at a store while in clearance since an earlier run: our own penny signal.
+        dropped = sorted(((stores[sid], d) for sid, d in (it.get("drop") or {}).items()
+                          if sid in stores and sid in per and per[sid][0] != "A"), key=lambda x: x[0]["mi"])
+        drop_days = min((date.fromisoformat(board["checkedISO"]) - date.fromisoformat(d[0])).days
+                        for _, d in dropped) if dropped else None
         days = age_days(board, it)
         il = 2 if it.get("il") else 0
         pct = 1 - marked[0][0] / retail if marked and retail else 0
-        if pct >= MIN_DEAL_PCT:
+        if dropped:
+            fresh = 2 if drop_days <= 0 else 1 if drop_days <= 3 else 0
+            near = 1.5 if min(s["mi"] for s, _ in dropped) <= NEARBY_MILES else 0
+            kind, score = "watch", 3 + value_points(retail) + fresh + il + near
+        elif pct >= MIN_DEAL_PCT:
             near = 1.5 if min(s["mi"] for _, s in marked) <= NEARBY_MILES else 0
             kind, score = "deal", 10 * pct + value_points(retail) + il + near
-        elif clearance or inactive:
+        elif it.get("src") != "hd" and (clearance or inactive):  # clearance-list items need a drop to count
             recent = 1.5 if days is not None and days <= 2 else 0.75 if days is not None and days <= 10 else 0
             near = 1.5 if min(s["mi"] for s in clearance + [s for s, _ in inactive]) <= NEARBY_MILES else 0
             kind, score = "watch", value_points(retail) + recent + il + (1 if inactive else 0) + near
         else:
             continue
         leads.append(dict(item=it, kind=kind, score=score, pct=pct, marked=marked, clearance=clearance,
-                          inactive=inactive, days=days))
+                          inactive=inactive, days=days, dropped=dropped, drop_days=drop_days))
     leads.sort(key=lambda l: -l["score"])
     return leads
 
@@ -118,9 +129,13 @@ def find_leads(board):
 def change_note(lead, prev_items):
     """Why this lead is news compared with the previous board, or None."""
     it = lead["item"]
+    if lead.get("drop_days") == 0:
+        return "🆕 Just went unavailable at " + store_names([s for s, _ in lead["dropped"]])
     prev = prev_items.get(it["s"])
     if prev is None:
-        return "🆕 New penny report"
+        if it.get("src") != "hd":
+            return "🆕 New penny report"
+        return "🔥 New markdown" if lead["kind"] == "deal" else None
     if lead["kind"] == "deal":
         prev_prices = [v[2] for v in (prev.get("per") or {}).values() if v[2] and v[0] != "A"]
         best = lead["marked"][0][0]
@@ -158,6 +173,34 @@ def directions_url(store):
     return "https://www.google.com/maps/dir/?api=1&destination=" + quote(f"The Home Depot, {store['a']}")
 
 
+def min_retail(lead, args):
+    """Cards skip cheap items, but a went-unavailable item is a strong enough signal to show from $10."""
+    return min(args.min_retail, DROP_MIN_RETAIL) if lead.get("dropped") else args.min_retail
+
+
+def short_date(iso):
+    d = date.fromisoformat(iso)
+    return f"{d:%b} {d.day}"
+
+
+def drop_lines(lead):
+    """Why a went-unavailable item is a penny chance, for its card."""
+    store, (when, qty, clearance) = lead["dropped"][0]
+    code, now_qty = lead["item"]["per"][store["id"]][:2]
+    now = ("removed it from the store's system" if code == "d" else
+           "shows 0 in stock" if now_qty == 0 else "shows it unavailable")
+    had = f"{qty} in stock" if qty > 0 else "stock"
+    price = f" at {money(clearance)}" if clearance else ""
+    return [f"📉 {esc(store['n'])}: was in clearance{price} with {had}. As of {short_date(when)}, Home Depot {now}.",
+            "That's what happens when an item goes to a penny, and it's often still on the shelf."]
+
+
+def drop_where(lead):
+    """Short version for list lines."""
+    store, (when, qty, _) = lead["dropped"][0]
+    return f"went unavailable {short_date(when)} at {store['n']}" + (f" (had {qty})" if qty > 0 else "")
+
+
 PENNY_BADGE = "🪙 <b>PENNY CHANCE</b> · may ring up $0.01"
 DEAL_BADGE = "🏷 <b>CLEARANCE DEAL</b> · marked down, not a penny"
 
@@ -191,8 +234,17 @@ def card(lead, note, recall=None, checked=""):
         lines.append(f"📍 {esc(store_names(at_best))}")
         if others:
             lines.append(f"     also {esc(store_names([s for _, s in others], 2))} from {money(others[0][0])}")
-        lines.append(f"ℹ️ Rang up $0.01 at other stores ({age_text(lead['days'])}{il}), so this price may keep dropping.")
+        lines.append(f"ℹ️ Rang up $0.01 at other stores ({age_text(lead['days'])}{il}), so this price may keep dropping."
+                     if it.get("src") != "hd" else
+                     "ℹ️ From the store's own clearance list. If it ever shows unavailable, it may be headed to a penny.")
         target = at_best[0]
+    elif lead["dropped"]:
+        lines.append(f"💲 Retail {money(it.get('p'))} (the website shows full price)")
+        lines += drop_lines(lead)
+        if it.get("src") != "hd":
+            lines.append(f"🪙 Also rang up $0.01 at other stores {age_text(lead['days'])}{il}")
+        lines.append("👉 Find it on the shelf and scan the box barcode at self-checkout.")
+        target = lead["dropped"][0][0]
     else:
         lines.append(f"💲 Retail {money(it.get('p'))} (the website shows full price) · rang up <b>$0.01</b> "
                      f"elsewhere {age_text(lead['days'])}{il}")
@@ -268,7 +320,8 @@ def area_list_lines(sec, title=None, kinds=("watch", "deal")):
             it = l["item"]
             flag = "⚠️ RECALLED " if sec.get("recalls", {}).get(it["s"], {}).get("status") == "recalled" else ""
             # Name the stores: an area tab covers several, and the item may not be in clearance at all of them.
-            where = (f"in clearance at {store_names(l['clearance'])}" if l["clearance"] else
+            where = (drop_where(l) if l["dropped"] else
+                     f"in clearance at {store_names(l['clearance'])}" if l["clearance"] else
                      f"phasing out, stock showing at {store_names([s for s, _ in l['inactive']])}")
             il = f" · IL: {esc(it['il'])}" if it.get("il") else ""
             lines.append(f"• {flag}<a href=\"{esc(product_url(it))}\">{esc(short(it['n']))}</a> · "
@@ -277,9 +330,10 @@ def area_list_lines(sec, title=None, kinds=("watch", "deal")):
     if deals:
         if both:
             lines += ["", DIVIDER]
+        more = f" Top {DEAL_LIST_MAX} of {len(deals)}." if len(deals) > DEAL_LIST_MAX else ""
         lines.append("🏷 <b>CLEARANCE DEALS</b>: the store's current marked-down price, in-store only "
-                     "(the website shows full price). Not a penny.")
-        for l in deals:
+                     f"(the website shows full price). Not a penny.{more}")
+        for l in deals[:DEAL_LIST_MAX]:
             it, (best, store) = l["item"], l["marked"][0]
             flag = "⚠️ RECALLED " if sec.get("recalls", {}).get(it["s"], {}).get("status") == "recalled" else ""
             lines.append(f"• {flag}<b>{money(best)}</b> (was {money(it.get('p'))}, −{round(l['pct'] * 100)}%) "
@@ -306,7 +360,7 @@ def tab_ids(topics, zip_code):
 
 
 def gone_lines(board):
-    gone = [it for it in board["items"] if not it.get("per")]
+    gone = [it for it in board["items"] if not it.get("per") and it.get("src") != "hd"]
     if not gone:
         return []
     lines = ["👀 <b>NOT ON THE WEBSITE</b>: rang up $0.01 elsewhere, but Home Depot's site has no price or "
@@ -361,7 +415,16 @@ def type_card(lead, note, recall, checked, board, short_names):
             lines.append(f"📍 <b>{esc(short_names[area['zip']])}</b>: {esc(store_names(at_low, 2))} {money(low)}"
                          + (f" · {more} more from {money(rows[len(at_low)][0])}" if more else ""))
             targets.append(at_low[0])
-        lines.append(f"ℹ️ Rang up $0.01 at other stores ({age_text(lead['days'])}{il}), so this price may keep dropping.")
+        lines.append(f"ℹ️ Rang up $0.01 at other stores ({age_text(lead['days'])}{il}), so this price may keep dropping."
+                     if it.get("src") != "hd" else
+                     "ℹ️ From the store's own clearance list. If it ever shows unavailable, it may be headed to a penny.")
+    elif lead["dropped"]:
+        lines.append(f"💲 Retail {money(it.get('p'))} (the website shows full price)")
+        lines += drop_lines(lead)
+        if it.get("src") != "hd":
+            lines.append(f"🪙 Also rang up $0.01 at other stores {age_text(lead['days'])}{il}")
+        lines.append("👉 Find it on the shelf and scan the box barcode at self-checkout.")
+        targets.append(lead["dropped"][0][0])
     else:
         lines.append(f"💲 Retail {money(it.get('p'))} (the website shows full price) · rang up <b>$0.01</b> "
                      f"elsewhere {age_text(lead['days'])}{il}")
@@ -399,7 +462,7 @@ def type_list_lines(board, leads, kind, recalls, short_names):
                      f"The price shown is regular retail.{more}")
         for l in watch[:WATCH_LIST_MAX * 2]:
             it = l["item"]
-            stores = l["clearance"] + [s for s, _ in l["inactive"]]
+            stores = [s for s, _ in l["dropped"]] or l["clearance"] + [s for s, _ in l["inactive"]]
             where = " · ".join(f"{short_names[a['zip']]}: {g[0]['n'] if len(g) == 1 else f'{len(g)} stores'}"
                                for a, g in by_area(board, sorted(stores, key=lambda s: s["mi"])))
             il = f" · IL: {esc(it['il'])}" if it.get("il") else ""
@@ -429,7 +492,7 @@ def send_by_type(args, board, prev, tg_cfg, cfg, summary):
     for a in board["areas"]:
         short_names.setdefault(a["zip"], a["label"])
     leads = find_leads(board)
-    card_leads = [l for l in leads if (l["item"].get("p") or 0) >= args.min_retail]
+    card_leads = [l for l in leads if (l["item"].get("p") or 0) >= min_retail(l, args)]
     if prev:
         prev_items = {it["s"]: it for it in prev["items"]}
         candidates = [(l, n) for l in card_leads if (n := change_note(l, prev_items))]
@@ -595,7 +658,7 @@ def main():
         if not sub["stores"]:
             continue
         leads = find_leads(sub)
-        card_leads = [l for l in leads if (l["item"].get("p") or 0) >= args.min_retail]
+        card_leads = [l for l in leads if (l["item"].get("p") or 0) >= min_retail(l, args)]
         if prev:
             prev_items = {it["s"]: it for it in area_board(prev, area["zip"])["items"]}
             candidates = [(l, n) for l in card_leads if (n := change_note(l, prev_items))]

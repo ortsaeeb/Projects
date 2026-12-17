@@ -5,8 +5,10 @@ Checks the latest Home Depot penny reports against the stores near you, and buil
 Each run:
 1. Pulls recent $0.01 reports from [PennyCentral's penny list](https://www.pennycentral.com/penny-list), plus any SKUs added by hand in `skus_extra.tsv`.
 2. Finds the Home Depot stores around each area in `config.json`.
-3. Checks every item at every store: the store's status (`CLEARANCE`, `INACTIVE`, `DELETED` or `ACTIVE`), the in-store quantity the website shows, and any store clearance price.
-4. Writes a CSV of leads ranked by store. With `--board`, it also writes the board page.
+3. Downloads each store's own **in-store clearance list** from homedepot.com (the "In-Store Clearance" filter), so it also follows items nobody has reported.
+4. Checks every item at every store: the store's status (`CLEARANCE`, `INACTIVE`, `DELETED` or `ACTIVE`), the in-store quantity the website shows, and any store clearance price.
+5. With `--prev-board`, compares stock with the previous run. An item that was in clearance with stock and now shows **unavailable** at that store is a penny lead of its own (see below).
+6. Writes a CSV of leads ranked by store. With `--board`, it also writes the board page.
 
 A penny price never appears online. Treat every lead as a reason to go look, then confirm by scanning the product's UPC at self-checkout.
 
@@ -19,17 +21,25 @@ python3 penny_scan.py                                   # leads CSV only
 python3 penny_scan.py --board penny-hunt-board.html     # CSV + board page
 ```
 
-A run of about 95 items across 16 stores makes about 1,500 requests and takes about 6 minutes. A few runs a week is plenty.
+A run of about 95 items across 16 stores makes about 1,500 requests and takes about 6 minutes. With just the Normal store and its clearance list (about 440 items), a run makes about 450 requests and takes about a minute.
+
+```sh
+python3 penny_scan.py --board new.html --prev-board old.html   # the usual daily run
+```
+
+### Penny leads of our own: "went unavailable"
+
+When an item goes to a penny, Home Depot's system zeroes it out at that store, so the website starts showing it as unavailable there, often while it's still on the shelf. The scan watches for exactly that change: an item that was in clearance (or inactive) **with stock** on the previous board, and today shows **unavailable** (no stock count at all) or deleted at the same store. A count of 0 usually just means sold out, so it only counts when there were 3 or more before. It doesn't count if the item is back at regular price or still has stock.
+
+These leads stay on the board for 14 days (`DROP_DAYS`), ranked above everything else, and Telegram sends a 🪙 card the day one appears. Nothing here is a confirmed penny: it's the same pattern shoppers look for in the app, caught the day it happens. Scan it to find out.
+
+The clearance list itself shifts a little from one request to the next, so the scan uses it only to find items. The went-unavailable check uses each item's own store stock.
 
 ### When PennyCentral won't answer
 
-Since about Dec 10, 2026, PennyCentral's penny-list API refuses automated requests (HTTP 401, `PASS_REQUIRED`). The website still works in a browser. The scanner doesn't try to get around that. Pass the previous board with `--fallback-board`, and if the feed refuses, the scan re-checks the items on that board instead of stopping:
+Since about Dec 10, 2026, PennyCentral's penny-list API refuses automated requests (HTTP 401, `PASS_REQUIRED`). The website still works in a browser. The scanner doesn't try to get around that. With `--prev-board` (also accepted as `--fallback-board`), if the feed refuses, the scan re-checks the reports on that board instead of stopping.
 
-```sh
-python3 penny_scan.py --board new.html --fallback-board old.html
-```
-
-Prices, statuses and stock are still checked fresh at your stores. Only the list of items is frozen at the last good feed. The board and the Telegram header both say so, with the date. Each run still tries the feed once first, so new reports come back by themselves if PennyCentral opens it again. Add new penny finds you see elsewhere to `skus_extra.tsv` meanwhile.
+Their reports are frozen at the last good feed, and the board and the Telegram header both say so, with the date. The store clearance lists and the went-unavailable leads don't depend on PennyCentral at all. Each run still tries the feed once first, so new reports come back by themselves if PennyCentral opens it again. Add penny finds you see elsewhere to `skus_extra.tsv` meanwhile.
 
 ## Settings
 
@@ -57,7 +67,7 @@ python3 telegram_digest.py --board new.html --prev old.html --summary-file summa
 python3 telegram_digest.py --board new.html --dry-run    # preview without sending
 ```
 
-With `--prev` (the previous board), cards only cover what changed: new items, new or lower clearance prices, and new Illinois reports. Messages are grouped by area, in the order the areas appear in `config.json`, so put the area you're in most first. Clearance and penny prices only apply at the store that has the item. Each area gets up to `--penny-cards` (default 3) penny chances and `--deal-cards` (default 2) clearance deals, and leads at a store within 15 miles rank higher. Cards skip items under `--min-retail` (default $25), but the pinned list still shows them.
+With `--prev` (the previous board), cards only cover what changed: new items, items that just went unavailable, new or lower clearance prices, and new Illinois reports. Messages are grouped by area, in the order the areas appear in `config.json`, so put the area you're in most first. Clearance and penny prices only apply at the store that has the item. Each area gets up to `--penny-cards` (default 3) penny chances and `--deal-cards` (default 2) clearance deals, and leads at a store within 15 miles rank higher. Cards skip items under `--min-retail` (default $25), or under $10 for went-unavailable items, but the pinned list still shows them.
 
 ### Recall check
 
