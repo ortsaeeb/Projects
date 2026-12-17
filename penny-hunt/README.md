@@ -21,6 +21,16 @@ python3 penny_scan.py --board penny-hunt-board.html     # CSV + board page
 
 A run of about 95 items across 16 stores makes about 1,500 requests and takes about 6 minutes. A few runs a week is plenty.
 
+### When PennyCentral won't answer
+
+Since about Dec 10, 2026, PennyCentral's penny-list API refuses automated requests (HTTP 401, `PASS_REQUIRED`). The website still works in a browser. The scanner doesn't try to get around that. Pass the previous board with `--fallback-board`, and if the feed refuses, the scan re-checks the items on that board instead of stopping:
+
+```sh
+python3 penny_scan.py --board new.html --fallback-board old.html
+```
+
+Prices, statuses and stock are still checked fresh at your stores. Only the list of items is frozen at the last good feed. The board and the Telegram header both say so, with the date. Each run still tries the feed once first, so new reports come back by themselves if PennyCentral opens it again. Add new penny finds you see elsewhere to `skus_extra.tsv` meanwhile.
+
 ## Settings
 
 `config.json`:

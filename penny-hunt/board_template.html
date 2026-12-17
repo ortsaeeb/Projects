@@ -128,6 +128,7 @@ ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
     <span class="eyebrow">Clearance &amp; penny hunting</span>
     <h1>Penny Hunt Board</h1>
     <p class="muted">Home Depot stores near <span id="areasLine"></span>. Store status checked <span id="checked"></span> against <span id="itemCount"></span> items shoppers reported at $0.01 in the last few weeks (reports from <a href="https://www.pennycentral.com/penny-list" target="_blank" rel="noopener">PennyCentral</a>).</p>
+    <p class="notice" id="staleNote" hidden></p>
   </header>
 
   <div class="bar">
@@ -256,6 +257,11 @@ ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 
   $('checked').textContent = D.checked;
   $('itemCount').textContent = D.items.length;
+  if (D.reportsAsOf) {
+    $('staleNote').textContent = `No new penny reports since ${D.reportsAsOf}: PennyCentral is blocking automated checks. ` +
+      `These are the reports up to then, re-checked at your stores on ${D.checked}. Prices and statuses are current; the list of items isn't.`;
+    $('staleNote').hidden = false;
+  }
   $('areasLine').textContent = D.areas.map(a => a.zip + ' (' + a.label + ')').join(' and ');
   $('areaSeg').innerHTML = D.areas.map(a => `<button type="button" data-area="${a.zip}" aria-pressed="false">${esc(a.label)}</button>`).join('');
 

@@ -59,6 +59,12 @@ def load_board(path):
     return json.loads(m.group(1))
 
 
+def stale_line(board):
+    """Header note for a board built from older reports because PennyCentral didn't answer."""
+    return (f"⏸ No new penny reports since {esc(board['reportsAsOf'])}: PennyCentral is blocking "
+            f"automated checks. Still re-checking the known items at your store.")
+
+
 def age_days(board, item):
     if not item.get("seen"):
         return None
@@ -454,6 +460,8 @@ def send_by_type(args, board, prev, tg_cfg, cfg, summary):
     header = [f"🔨 <b>Penny Hunt</b> · {esc(board['checked'])}"]
     if summary:
         header.append(esc(summary))
+    if board.get("reportsAsOf"):
+        header.append(stale_line(board))
     header.append(f"🪙 {tabs[0][3]} · 🏷 {tabs[1][3]}" if p or d or not prev else "Nothing new since the last update.")
     header.append("Stores: " + " · ".join(f"{short_names[a['zip']]} area" for a in board["areas"]))
     header.append("👇 Tap a tab below.")
@@ -609,6 +617,8 @@ def main():
     header = [f"🔨 <b>Penny Hunt</b> · {esc(board['checked'])}"]
     if summary:
         header.append(esc(summary))
+    if board.get("reportsAsOf"):
+        header.append(stale_line(board))
     header += [f"📍 {esc(sec['area']['label'])}: {counts(sec)}" for sec in sections]
     header.append("🪙 = may ring up $0.01, scan to check · 🏷 = marked-down price, not a penny")
     topics = {str(k): v for k, v in (tg_cfg.get("topics") or {}).items()}

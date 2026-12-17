@@ -66,7 +66,7 @@ def http(url, data=None, headers=None, follow=True):
         except urllib.error.HTTPError as e:
             if e.code in (301, 302, 303, 307, 308):
                 return e.code, e.headers, b""
-            if attempt == 2:
+            if attempt == 2 or (400 <= e.code < 500 and e.code != 429):  # a refusal won't change on retry
                 raise
         except (urllib.error.URLError, HTTPException, ConnectionError, TimeoutError):
             if attempt == 2:
@@ -98,6 +98,25 @@ def fetch_penny_reports(max_age_days):
         if page >= data.get("pageCount", 1):
             return items
         page += 1
+
+
+def load_board_reports(path):
+    """The penny reports a previous board was built from, and the date they're as of.
+
+    Used when PennyCentral won't answer, so the scan can keep re-checking the items it
+    already knows about. Item ids come from the product links, so most need no lookup.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    m = re.search(r'<script id="hunt-data" type="application/json">(.*?)</script>', text, re.S)
+    if not m:
+        sys.exit(f"penny_scan: no board data found in {path}")
+    board = json.loads(m.group(1))
+    items = []
+    for it in board["items"]:
+        iid = re.search(r"/(\d{9})$", it.get("url") or "")
+        items.append(dict(sku=it["s"], item_id=iid.group(1) if iid else None, name=it["n"], retail=it.get("p"),
+                          seen=it.get("seen") or None, states=it.get("st", ""), il_cities=it.get("il", "")))
+    return items, board.get("reportsAsOf") or board["checked"]
 
 
 def load_extra(path):
@@ -182,7 +201,7 @@ def score(row, today):
     return round(s, 2)
 
 
-def build_board(template, out, areas, stores, items, results, checked):
+def build_board(template, out, areas, stores, items, results, checked, reports_as_of=None):
     code = {"CLEARANCE": "C", "ACTIVE": "A", "INACTIVE": "i", "DELETED": "d"}
     data = dict(
         checked=f"{checked:%b} {checked.day}, {checked.year}", checkedISO=checked.isoformat(),
@@ -190,6 +209,8 @@ def build_board(template, out, areas, stores, items, results, checked):
         stores=[dict(id=s["id"], n=s["name"], r=s["zip"], a=s["address"], ph=s["phone"], mi=s["miles"], h=s["hours"])
                 for s in stores],
         items=[])
+    if reports_as_of:  # PennyCentral didn't answer: these are older reports, re-checked today
+        data["reportsAsOf"] = reports_as_of
     for it in items:
         per = {sid: [code.get(r["status"], "?"), -1 if r["qty"] is None else r["qty"], r["clearance"]]
                for (sku, sid), r in results.items() if sku == it["sku"]}
@@ -212,13 +233,24 @@ def main():
     ap.add_argument("--out", default="penny_leads.csv", help="CSV of leads (default penny_leads.csv)")
     ap.add_argument("--board", help="also write the Penny Hunt Board page to this path")
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--fallback-board", help="previous board page: if PennyCentral won't answer, "
+                                             "re-check the items on it instead of stopping")
     args = ap.parse_args()
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     areas = [a for a in cfg["areas"] if not a.get("paused")]
     today = datetime.now().date()
 
-    items = fetch_penny_reports(cfg.get("max_age_days", 45))
+    reports_as_of = None
+    try:
+        items = fetch_penny_reports(cfg.get("max_age_days", 45))
+    except (urllib.error.URLError, HTTPException, ConnectionError, TimeoutError, ValueError) as e:
+        if not (args.fallback_board and Path(args.fallback_board).exists()):
+            raise
+        # No age cutoff here: with no new reports coming in, dropping old ones would empty the list.
+        items, reports_as_of = load_board_reports(args.fallback_board)
+        print(f"PennyCentral didn't answer ({e}). No new penny reports today: re-checking the "
+              f"{len(items)} items from the last board (reports as of {reports_as_of}).", file=sys.stderr)
     have = {it["sku"] for it in items}
     items += [x for x in load_extra(HERE / cfg.get("extra_skus", "skus_extra.tsv")) if x["sku"] not in have]
     with ThreadPoolExecutor(args.workers) as ex:
@@ -269,7 +301,7 @@ def main():
 
     if args.board:
         build_board(HERE / "board_template.html", args.board, areas, list(stores.values()),
-                    items, results, today)
+                    items, results, today, reports_as_of)
         print(f"wrote board to {args.board}", file=sys.stderr)
 
 
