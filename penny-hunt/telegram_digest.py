@@ -95,13 +95,18 @@ def find_leads(board):
         marked = sorted(((v[2], stores[sid]) for sid, v in per.items()
                          if v[2] and v[0] != "A" and sid in stores and retail
                          and v[2] <= (1 - MIN_MARKDOWN_PCT) * retail), key=lambda x: (x[0], x[1]["mi"]))
-        clearance = sorted((stores[sid] for sid, v in per.items() if v[0] == "C" and sid in stores),
+        # A store that still shows a clearance price sells the item at that price, not a penny (the Rumson
+        # faucet, Dec 22), so only clearance with no price showing makes a penny chance.
+        clearance = sorted((stores[sid] for sid, v in per.items() if v[0] == "C" and not v[2] and sid in stores),
                            key=lambda s: s["mi"])
         inactive = sorted(((stores[sid], v[1]) for sid, v in per.items()
                            if v[0] == "i" and v[1] > 0 and sid in stores), key=lambda x: x[0]["mi"])
-        # Went unavailable at a store while in clearance since an earlier run: our own penny signal.
+        # Went unavailable at a store while in clearance since an earlier run, and its clearance price
+        # came down with it: our own penny signal. Unavailable but still clearance-priced means sold out
+        # or miscounted (penny_scan.looks_pennied), so boards made before that rule are filtered here too.
         dropped = sorted(((stores[sid], d) for sid, d in (it.get("drop") or {}).items()
-                          if sid in stores and sid in per and per[sid][0] != "A"), key=lambda x: x[0]["mi"])
+                          if sid in stores and sid in per and per[sid][0] != "A"
+                          and not (d[2] and per[sid][2])), key=lambda x: x[0]["mi"])
         drop_days = min((date.fromisoformat(board["checkedISO"]) - date.fromisoformat(d[0])).days
                         for _, d in dropped) if dropped else None
         days = age_days(board, it)
@@ -189,10 +194,12 @@ def drop_lines(lead):
     code, now_qty = lead["item"]["per"][store["id"]][:2]
     now = ("removed it from the store's system" if code == "d" else
            "shows 0 in stock" if now_qty == 0 else "shows it unavailable")
+    if clearance and code != "d":
+        now = "took that price down and " + now
     had = f"{qty} in stock" if qty > 0 else "stock"
     price = f" at {money(clearance)}" if clearance else ""
     return [f"📉 {esc(store['n'])}: was in clearance{price} with {had}. As of {short_date(when)}, Home Depot {now}.",
-            "That's what happens when an item goes to a penny, and it's often still on the shelf."]
+            "Penny items look like this in the system, and they're often still on the shelf. Scan it to be sure."]
 
 
 def drop_where(lead):

@@ -29,7 +29,11 @@ python3 penny_scan.py --board new.html --prev-board old.html   # the usual daily
 
 ### Penny leads of our own: "went unavailable"
 
-When an item goes to a penny, Home Depot's system zeroes it out at that store, so the website starts showing it as unavailable there, often while it's still on the shelf. The scan watches for exactly that change: an item that was in clearance (or inactive) **with stock** on the previous board, and today shows **unavailable** (no stock count at all) or deleted at the same store. A count of 0 usually just means sold out, so it only counts when there were 3 or more before. It doesn't count if the item is back at regular price or still has stock.
+When an item goes to a penny, Home Depot's system zeroes it out at that store, so the website starts showing it as unavailable there, often while it's still on the shelf. The scan watches for that change: an item that was in clearance (or inactive) **with stock** on the previous board, and today shows **unavailable** (no stock count at all) or deleted at the same store.
+
+**The clearance price has to come down too.** Unavailable alone also happens when stock sells out or the count is off. On Dec 22 the Rumson faucet (SKU 1005213037) went unavailable at Normal but kept its $39.50 clearance price, and the one found on the shelf didn't ring up at $0.01. At Normal that day, every one of the 199 in-stock clearance items had a clearance price, while 73 of the 79 unavailable items reported at a penny elsewhere had none. So an item that had a clearance price only counts once that price is gone. An item that's still clearance-priced is left out, even when it shows unavailable.
+
+A count of 0 usually just means sold out, so it only counts when the price came down too or there were 3 or more before. It doesn't count if the item is back at regular price or still has stock. Inactive items have no clearance price to watch, so for them going unavailable is all there is: a weaker lead.
 
 These leads stay on the board for 14 days (`DROP_DAYS`), ranked above everything else, and Telegram sends a 🪙 card the day one appears. Nothing here is a confirmed penny: it's the same pattern shoppers look for in the app, caught the day it happens. Scan it to find out.
 
@@ -106,7 +110,8 @@ Set them in the cloud environment's settings, never in this repo. If there's no 
 | Status | What it usually means |
 |---|---|
 | `CLEARANCE` + clearance price | Marked down at this store now. A good flip even if it never reaches a penny. |
-| `CLEARANCE`, no stock showing | The app shows the item as unavailable. If one is still on a shelf, it's the most likely penny. |
+| `CLEARANCE`, no stock showing, no clearance price | The app shows the item as unavailable and the clearance price is gone. If one is still on a shelf, it's the most likely penny. |
+| `CLEARANCE`, no stock showing, clearance price still there | Usually sold out, or the count is off. One on a shelf most likely rings up at that clearance price. |
 | `INACTIVE` with stock | No longer a regular item, but units still show. Scan them. |
 | `DELETED` | Removed from the store's system. Usually already pulled. |
 

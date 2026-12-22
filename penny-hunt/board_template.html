@@ -159,7 +159,7 @@ ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
     <section class="section">
       <div class="section-head">
         <h2>Penny watch: scan these</h2>
-        <p class="muted small">Two kinds, ranked together. <b>Went unavailable</b>: in clearance with stock at this store, then Home Depot's system started showing it unavailable. That's what happens when an item goes to a penny, often while it's still on the shelf. <b>Reported</b>: rang up at $0.01 somewhere else recently and set to clearance or inactive here. If you find one on a shelf, scan its barcode at self-checkout.</p>
+        <p class="muted small">Two kinds, ranked together. <b>Went unavailable</b>: in clearance with stock at this store, then Home Depot's system took the clearance price down and started showing it unavailable. Penny items look like this, often while they're still on the shelf. (Unavailable but still at its clearance price usually just means sold out, so those aren't listed.) <b>Reported</b>: rang up at $0.01 somewhere else recently and set to clearance or inactive here. If you find one on a shelf, scan its barcode at self-checkout.</p>
       </div>
       <div class="list" id="watchList"></div>
     </section>
@@ -332,7 +332,8 @@ ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
   }
   function fmtDate(iso) { const d = new Date(iso + 'T12:00:00'); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
   function droppedHere(it, sids) {
-    return sids.map(id => [id, it.drop && it.drop[id]]).filter(([id, d]) => d && it.per && it.per[id] && it.per[id][0] !== 'A');
+    // A drop only counts while the clearance price stays down: unavailable but still clearance-priced is sold out or miscounted.
+    return sids.map(id => [id, it.drop && it.drop[id]]).filter(([id, d]) => d && it.per && it.per[id] && it.per[id][0] !== 'A' && !(d[2] && it.per[id][2]));
   }
   function dropChip(it, sids) {
     const hits = droppedHere(it, sids);
@@ -398,7 +399,8 @@ ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
     for (const it of listed) {
       if (mdSkus.has(it.s)) continue;
       const vals = sids.map(id => it.per[id]).filter(Boolean);
-      const nC = vals.filter(v => v[0] === 'C').length;
+      // Clearance with a clearance price showing sells at that price there, so only priceless clearance counts.
+      const nC = vals.filter(v => v[0] === 'C' && !v[2]).length;
       const nIstock = vals.filter(v => v[0] === 'i' && v[1] > 0).length;
       const dropped = droppedHere(it, sids).length > 0;
       if (!dropped && (it.src === 'hd' || (!nC && !nIstock))) continue;

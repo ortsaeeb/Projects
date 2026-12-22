@@ -310,24 +310,35 @@ def drop_candidates(prev, stores, today):
     return carried, candidates
 
 
-def went_unavailable(r, qty_before):
-    """True when today's store check looks like Home Depot zeroed the item out, as it does when an
-    item goes to a penny. A count of 0 usually just means sold out, unless there were plenty before."""
+def looks_pennied(r, qty_before, clearance_before):
+    """True when today's store check matches what Home Depot does when an item goes to a penny: the
+    item drops out of the store's sellable stock and, if it had a clearance price, that price comes down.
+
+    Going unavailable alone isn't enough. That also happens when stock sells out or the count is off:
+    on Dec 22 the Rumson faucet (SKU 1005213037) showed unavailable at Normal but kept its $39.50
+    clearance price, and the one found on the shelf didn't ring up at $0.01. At Normal that day every
+    in-stock clearance item had a clearance price, and 73 of the 79 unavailable items reported at a
+    penny elsewhere had none. A count of 0 usually just means sold out, unless the price came down
+    too or there were plenty before."""
     if r["status"] == "DELETED":
         return True
-    if r["status"] in ("CLEARANCE", "INACTIVE"):
-        return r["qty"] is None or (r["qty"] == 0 and qty_before >= 3)
-    return False
+    if r["status"] not in ("CLEARANCE", "INACTIVE"):
+        return False
+    if clearance_before and r["clearance"]:
+        return False  # still sells at a clearance price: sold out or miscounted, not a penny
+    if r["qty"] is None:
+        return True
+    return r["qty"] == 0 and (bool(clearance_before) or qty_before >= 3)
 
 
 def confirm_drops(carried, candidates, results):
-    """Today's drops: candidates that went unavailable, plus earlier drops that still are."""
+    """Today's drops: candidates that look pennied now, plus earlier drops that still do."""
     drops = {}
     for group in (carried, candidates):
         for sku, per in group.items():
             for sid, d in per.items():
                 r = results.get((sku, sid))
-                if (r is None and group is carried) or (r is not None and went_unavailable(r, d[1])):
+                if (r is None and group is carried) or (r is not None and looks_pennied(r, d[1], d[2])):
                     drops.setdefault(sku, {})[sid] = d
     return drops
 
